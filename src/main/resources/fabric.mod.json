@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "donutflips",
+  "version": "1.0.0",
+  "name": "Donut Flips",
+  "environment": "client",
+  "entrypoints": { "client": ["worth.Flips"] },
+  "depends": { "fabricloader": ">=0.18.1", "minecraft": "1.21.11", "fabric-api": "*" }
+}
