@@ -1,4 +1,3 @@
-
 package worth;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -143,6 +142,19 @@ public class Flips implements ClientModInitializer {
         catch (NumberFormatException e) { return 0; }
     }
 
+    // CHECK = the gap is so big that the order price was probably read wrong or is stale.
+    static String verdict(Row r) {
+        double cost = order(r);
+        if (cost <= 0) return "?";
+        if (r.sell() <= cost) return "SKIP";
+        if (r.sell() > cost * 10) return "CHECK";
+        return r.sell() >= cost * 1.15 ? "FLIP" : "MAYBE";
+    }
+
+    static int rank(Row r) {
+        return switch (verdict(r)) { case "FLIP" -> 0; case "MAYBE" -> 1; case "CHECK" -> 2; case "?" -> 3; default -> 4; };
+    }
+
     static String money(double v) {
         double a = Math.abs(v);
         if (a >= 1e9) return String.format("%.2fB", v / 1e9);
@@ -167,8 +179,8 @@ public class Flips implements ClientModInitializer {
             seen = rows;
             Comparator<Row> order = tab == 1 ? Comparator.comparingDouble(Row::change).reversed()
                 : tab == 2 ? Comparator.comparingDouble(Row::change)
-                : Comparator.comparingDouble((Row r) -> order(r) > 0 ? (r.sell() - order(r)) / order(r) : -Double.MAX_VALUE)
-                    .thenComparingDouble(Row::change).reversed();
+                : Comparator.comparingInt((Row r) -> rank(r))
+                    .thenComparingDouble(r -> order(r) - r.sell()); // biggest profit first
             shown = seen.stream().sorted(order).toList();
             page = Math.max(0, Math.min(page, (shown.size() - 1) / PER_PAGE));
             int left = width / 2 - 140;
@@ -213,9 +225,9 @@ public class Flips implements ClientModInitializer {
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
             int left = width / 2 - 140, x0 = left - 82, x1 = left + 366;
-            g.fill(x0, 2, x1, 228, 0xEE0A0414);
+            g.fill(x0, 2, x1, 242, 0xEE0A0414);
             g.fill(x0, 2, x1, 3, 0xFF22E5FF);
-            g.fill(x0, 227, x1, 228, 0xFF22E5FF);
+            g.fill(x0, 241, x1, 242, 0xFF22E5FF);
             for (int i = 0; i < 60; i++) { // drifting stars
                 int sx = x0 + Math.floorMod(i * 97 + ticks / (2 + i % 4), x1 - x0);
                 int sy = 4 + Math.floorMod(i * 53, 220);
@@ -225,21 +237,32 @@ public class Flips implements ClientModInitializer {
             g.drawString(font, "DonutSMP Values", left - 76, 10, 0xFF22E5FF);
             g.drawString(font, font.plainSubstrByWidth(status, 340), left + 20, 10, 0xFFAAAAAA);
             g.drawString(font, "Esc to close", left - 76, 212, 0xFF777799);
-            String[] heads = {"Item", "Sells for", "Trend", "Order", "Profit"};
-            int[] x = {20, 125, 175, 220, 280};
+            Row best = rows.stream().filter(r -> verdict(r).equals("FLIP"))
+                .max(Comparator.comparingDouble(r -> r.sell() - order(r))).orElse(null);
+            String tip = best == null ? "No good flip found yet. Scan more of /ah and /orders."
+                : "Best flip: " + best.id().replace("minecraft:", "").replace('_', ' ')
+                    + " (about $" + money(best.sell() - order(best)) + " profit each)";
+            g.drawString(font, tip, left - 76, 228, 0xFF55FF55);
+            String[] heads = {"Item", "Sells", "Up/Down", "Order", "Profit", "Flip?"};
+            int[] x = {20, 104, 144, 196, 244, 294};
             for (int i = 0; i < heads.length; i++) g.drawString(font, heads[i], left + x[i], 24, 0xFFAAAAAA);
             for (int i = 0; i < PER_PAGE && page * PER_PAGE + i < shown.size(); i++) {
                 Row r = shown.get(page * PER_PAGE + i);
                 int y = 41 + i * 20;
                 ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.getOptional(Identifier.parse(r.id())).orElse(Items.BARRIER));
                 g.renderItem(stack, left, y - 4);
-                String name = font.plainSubstrByWidth(stack.getHoverName().getString(), 100);
+                String name = font.plainSubstrByWidth(stack.getHoverName().getString(), 80);
                 double cost = order(r), profit = r.sell() - cost;
                 g.drawString(font, name, left + 20, y, r.id().equals(selected) ? 0xFFFFFF55 : 0xFFFFFFFF);
-                g.drawString(font, money(r.sell()), left + 125, y, 0xFFFFFFFF);
-                g.drawString(font, String.format("%+.0f%%", r.change()), left + 175, y, r.change() >= 0 ? 0xFF55FF55 : 0xFFFF5555);
-                g.drawString(font, cost > 0 ? money(cost) : "-", left + 220, y, 0xFFFFFFFF);
-                g.drawString(font, cost > 0 ? money(profit) : "-", left + 280, y, profit >= 0 ? 0xFF55FF55 : 0xFFFF5555);
+                g.drawString(font, money(r.sell()), left + 104, y, 0xFFFFFFFF);
+                double diff = r.sell() - r.sell() / (1 + r.change() / 100);
+                g.drawString(font, diff == 0 ? "-" : (diff > 0 ? "+" : "") + money(diff), left + 144, y,
+                    diff > 0 ? 0xFF55FF55 : diff < 0 ? 0xFFFF5555 : 0xFFAAAAAA);
+                g.drawString(font, cost > 0 ? money(cost) : "-", left + 196, y, 0xFFFFFFFF);
+                g.drawString(font, cost > 0 ? money(profit) : "-", left + 244, y, profit >= 0 ? 0xFF55FF55 : 0xFFFF5555);
+                String call = verdict(r);
+                g.drawString(font, call, left + 294, y, switch (call) {
+                    case "FLIP" -> 0xFF55FF55; case "SKIP" -> 0xFFFF5555; case "?" -> 0xFFAAAAAA; default -> 0xFFFFD75E; });
             }
         }
     }
